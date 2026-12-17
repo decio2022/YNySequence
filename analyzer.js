@@ -1,15 +1,23 @@
 // YNySequence analyzer: walks the standard Y-sequences in the canonical
 // (lexicographic) order of the Y-sequence notation, bounded by a maximum
-// sequence and a maximum number of terms.
+// sequence, a maximum number of terms and a maximum value.
 //
 // A sequence is standard when it is reachable from a seed (1,k) by expansions
 // and by taking prefixes. For a standard prefix p the allowed next terms are
 // exactly 1..M(p), where M(p) is the largest term that keeps p standard and
-// below the seed. M(p) is found by descending from the seed with expand():
-// expand with the smallest bracket that reaches the needed length, then cut
-// just after the first term where the result differs from p (if it is larger).
+// below the seed. Let succ(p) be the next sequence after p at the same depth
+// in the canonical order: if p = q+[v] and v < M(q) then succ(p) = q+[v+1],
+// otherwise succ(p) = succ(q). Expanding succ(p) with the smallest bracket
+// that reaches len(p)+1 terms gives M(p) as its (len(p)+1)-th term:
+//
+//   M(p) = expandTo(succ(p), len(p) + 1)[len(p)]        (p != [1])
+//
 // This matches the canonical order:
 //   1, 1,1, 1,1,1, 1,1,1,1, 1,2, 1,2,1, ... 1,2,4,8, 1,3
+//
+// "Max value" V bounds the walk at the first sequence in that order which
+// contains the term V (e.g. V = 4, length >= 4 -> 1,2,3,4); the walk stops when
+// such a sequence is reached.
 
 (function (root) {
   "use strict";
@@ -46,56 +54,68 @@
     return true;
   }
 
-  function keyOf(a) {
-    return a.join(",");
-  }
-
   // ---- engine -----------------------------------------------------------
 
   // expandFn(sequenceString, n, stringify) -> string: expand from script.js
   function makeEngine(expandFn) {
-    var expandMemo = new Map();
-    var Mcache = new Map();
-    var CACHE_CAP = 200000;
+    var expandMemo = new Map(); // "seq|n" -> array
+    var lengthMemo = new Map(); // "seq|needLen" -> array (>= needLen terms)
+    var Mcache = new Map();     // "seq" -> M
+    var CACHE_CAP = 300000;
 
     function cacheSet(map, key, value) {
       if (map.size >= CACHE_CAP) map.clear();
       map.set(key, value);
     }
 
-    function expandArr(a, n, maxLen) {
-      var key = keyOf(a) + "|" + n;
-      var v = expandMemo.get(key);
+    function expandArrKey(key, n) {
+      var mk = key + "|" + n;
+      var v = expandMemo.get(mk);
       if (v === undefined) {
         var r;
         try {
-          r = expandFn(keyOf(a), n, true);
+          r = expandFn(key, n, true);
         } catch (e) {
           r = "";
         }
         v = r === "" ? [] : String(r).split(",").map(Number);
-        cacheSet(expandMemo, key, v);
+        cacheSet(expandMemo, mk, v);
       }
-      if (maxLen && v.length > maxLen) return v.slice(0, maxLen);
       return v;
     }
 
-    // expand cur with the smallest n whose result reaches needLen terms.
-    function expandTo(cur, needLen) {
-      var e1 = expandArr(cur, 1, needLen);
-      if (e1.length >= needLen) return e1;
-      var e2 = expandArr(cur, 2, needLen + 4);
-      var k = e2.length - e1.length;
-      if (!(k > 0)) return e2;
-      var n = 2 + Math.ceil((needLen - e2.length) / k);
-      if (n < 2) n = 2;
-      var e = expandArr(cur, n, needLen);
-      var guard = 0;
-      while (e.length < needLen && guard++ < 100) {
-        n++;
-        e = expandArr(cur, n, needLen);
+    function expandArr(a, n) {
+      return expandArrKey(a.join(","), n);
+    }
+
+    // expand seq with the smallest n whose result has at least needLen terms
+    function expandToKey(key, needLen) {
+      var lk = key + "|" + needLen;
+      var hit = lengthMemo.get(lk);
+      if (hit !== undefined) return hit;
+      var e = expandArrKey(key, 1);
+      if (e.length < needLen) {
+        var e2 = expandArrKey(key, 2);
+        var k = e2.length - e.length;
+        if (k > 0) {
+          var n = 2 + Math.ceil((needLen - e2.length) / k);
+          if (n < 2) n = 2;
+          e = expandArrKey(key, n);
+          var guard = 0;
+          while (e.length < needLen && guard++ < 100) {
+            n++;
+            e = expandArrKey(key, n);
+          }
+        } else {
+          e = e2;
+        }
       }
+      cacheSet(lengthMemo, lk, e);
       return e;
+    }
+
+    function expandTo(a, needLen) {
+      return expandToKey(a.join(","), needLen);
     }
 
     // Largest allowed next term after prefix p; null if none (p is not a
@@ -103,25 +123,25 @@
     function maxNext(p) {
       if (p.length === 0) return 1;
       if (p.length === 1) return Infinity;
-      var key = keyOf(p);
+      var key = p.join(",");
       var hit = Mcache.get(key);
       if (hit !== undefined) return hit;
-      // A sequence with second term k lives below the seed (1, k+1).
-      var cur = [1, p[1] + 1];
-      var needLen = p.length + 1;
+      var d = p.length;
       var res = null;
-      for (var step = 0; step < 200; step++) {
-        var e = expandTo(cur, needLen);
-        var i = 0;
-        while (i < e.length && i < p.length && e[i] === p[i]) i++;
-        if (i < e.length && i < p.length) {
-          if (e[i] < p[i]) { res = null; break; }
-          cur = e.slice(0, i + 1);
-          continue;
+      var a = d;
+      while (a >= 2) {
+        var mq = a - 1 === 1 ? Infinity : maxNext(p.slice(0, a - 1));
+        if (mq === null) { res = null; break; }
+        var v = p[a - 1];
+        if (v < mq) {
+          var succKey = p.slice(0, a - 1).join(",") + "," + (v + 1);
+          var e = expandToKey(succKey, d + 1);
+          res = e.length > d ? e[d] : null;
+          break;
         }
-        res = e.length >= needLen ? e[p.length] : null;
-        break;
+        a--;
       }
+      if (a < 2) res = null;
       cacheSet(Mcache, key, res);
       return res;
     }
@@ -134,86 +154,133 @@
       return m !== null && a[a.length - 1] <= m;
     }
 
-    // ---- walker (stack based, O(1) per step amortized) ------------------
+    // ---- walker (flat buffer, O(1) per step amortized) ------------------
 
-    // opts: {start, bound, maxLen, valueCap}
+    // opts: {start, bound, maxLen, maxValue}
     //   start: sequence string/array (must be standard), default "1"
     //   bound: sequence string/array or null; the walk never leaves <= bound
     //   maxLen: maximum number of terms (>= 1)
-    //   valueCap: maximum allowed term value (Infinity for none)
+    //   maxValue: the walk stops at the first sequence containing this term
+    //             (Infinity/null for none)
     function makeWalker(opts) {
       opts = opts || {};
       var maxLen = opts.maxLen > 0 ? Math.floor(opts.maxLen) : 1;
       var bound = opts.bound ? parseSequence(opts.bound) : null;
-      var valueCap = opts.valueCap > 0 ? opts.valueCap : Infinity;
+      var maxValue = opts.maxValue;
+      if (maxValue === undefined || maxValue === null || maxValue === "") {
+        maxValue = Infinity;
+      } else {
+        maxValue = Math.floor(Number(maxValue));
+        if (!(maxValue >= 1)) maxValue = Infinity;
+      }
       var start = opts.start ? parseSequence(opts.start) : [1];
       if (start.length === 0) start = [1];
       if (start.length > maxLen) start = start.slice(0, maxLen);
 
-      var path = [];
-      var Ms = [];
+      var seq = new Array(maxLen);
+      var depth = 0;
+      var Ms = new Array(maxLen + 1); // Ms[d] = M(prefix of length d)
+      var keys = new Array(maxLen + 1); // keys[d] = key of prefix of length d
+      keys[0] = "";
       for (var i = 0; i < start.length; i++) {
-        path.push(start.slice(0, i + 1));
-        Ms.push(undefined);
+        seq[i] = start[i];
+        keys[i + 1] = i === 0 ? String(start[i]) : keys[i] + "," + start[i];
       }
+      depth = start.length;
+
       var finished = false;
+      var finishReason = "";
       var steps = 0;
 
-      function withinBound(a) {
-        return !bound || compareLex(a, bound) <= 0;
+      // M of the current prefix of length d
+      function mOf(d) {
+        if (d <= 1) return d === 0 ? 1 : Infinity;
+        var cached = Ms[d];
+        if (cached !== undefined) return cached;
+        var res = null;
+        var a = d;
+        while (a >= 2) {
+          var mq = mOf(a - 1);
+          if (mq === null) { res = null; break; }
+          var v = seq[a - 1];
+          if (v < mq) {
+            var e = expandToKey(keys[a - 1] + "," + (v + 1), d + 1);
+            res = e.length > d ? e[d] : null;
+            break;
+          }
+          a--;
+        }
+        Ms[d] = res;
+        return res;
+      }
+
+      function withinBound(len) {
+        if (!bound) return true;
+        var n = len < bound.length ? len : bound.length;
+        for (var j = 0; j < n; j++) {
+          var x = seq[j], y = bound[j];
+          if (x !== y) return x < y;
+        }
+        return len <= bound.length;
+      }
+
+      function hasValue(V) {
+        for (var j = 0; j < depth; j++) if (seq[j] === V) return true;
+        return false;
       }
 
       function advance() {
         if (finished) return null;
-        var d = path.length - 1;
-        var cur = path[d];
+        if (maxValue !== Infinity && hasValue(maxValue)) {
+          finished = true;
+          finishReason = "maxvalue";
+          return null;
+        }
         // 1. descend: append the smallest allowed term (always 1)
-        if (cur.length < maxLen) {
-          var child = cur.concat([1]);
-          if (withinBound(child)) {
-            path.push(child);
-            Ms.push(undefined);
+        if (depth < maxLen) {
+          seq[depth] = 1;
+          if (withinBound(depth + 1)) {
+            depth++;
+            keys[depth] = depth === 1 ? "1" : keys[depth - 1] + ",1";
+            Ms[depth] = undefined;
             steps++;
-            return child;
+            return seq.slice(0, depth);
           }
         }
         // 2. next sibling, backtracking as needed
-        var level = d;
-        while (level >= 1) {
-          var seq = path[level];
-          var parent = path[level - 1];
-          var mp = Ms[level - 1];
-          if (mp === undefined) {
-            mp = maxNext(parent);
-            Ms[level - 1] = mp;
-          }
-          var nv = seq[seq.length - 1] + 1;
-          if (mp !== null && nv <= mp && nv <= valueCap) {
-            var sib = parent.concat([nv]);
-            if (withinBound(sib)) {
-              path.length = level;
-              Ms.length = level;
-              path.push(sib);
-              Ms.push(undefined);
+        var level = depth;
+        while (level >= 2) {
+          var mp = mOf(level - 1);
+          var nv = seq[level - 1] + 1;
+          if (mp !== null && nv <= mp) {
+            var old = seq[level - 1];
+            seq[level - 1] = nv;
+            if (withinBound(level)) {
+              depth = level;
+              keys[depth] = keys[depth - 1] + "," + nv;
+              Ms[depth] = undefined;
               steps++;
-              return sib;
+              return seq.slice(0, depth);
             }
-            // sib is past the bound: larger siblings are too, keep climbing
+            seq[level - 1] = old;
+            // past the bound: larger siblings are too, keep climbing
           }
           level--;
         }
         finished = true;
+        finishReason = "end";
         return null;
       }
 
       return {
-        current: function () { return path[path.length - 1].slice(); },
-        currentRef: function () { return path[path.length - 1]; },
+        current: function () { return seq.slice(0, depth); },
+        currentRef: function () { return seq.slice(0, depth); },
         steps: function () { return steps; },
         finished: function () { return finished; },
+        finishedBy: function () { return finishReason; },
         advance: advance,
         maxNext: maxNext,
-        withinBound: withinBound
+        withinBound: function (a) { return !bound || compareLex(a, bound) <= 0; }
       };
     }
 
@@ -227,7 +294,11 @@
       parseSequence: parseSequence,
       sequenceToString: sequenceToString,
       compareLex: compareLex,
-      clearCaches: function () { expandMemo.clear(); Mcache.clear(); }
+      clearCaches: function () {
+        expandMemo.clear();
+        lengthMemo.clear();
+        Mcache.clear();
+      }
     };
   }
 
@@ -279,6 +350,13 @@
     for (var i = 0; i < checks.length; i++) {
       if (engine.maxNext(checks[i][0]) !== checks[i][1]) return false;
     }
+    // Max value 4 at length 5 stops at the first sequence containing 4.
+    var w2 = engine.makeWalker({ start: [1], maxLen: 5, maxValue: 4 });
+    var cur = w2.current();
+    var steps = 0;
+    var n;
+    while ((n = w2.advance())) { cur = n; steps++; }
+    if (cur.join(",") !== "1,2,3,4" || steps !== 30) return false;
     return true;
   }
 

@@ -2,8 +2,8 @@
 // Worker (analyzer-worker.js) and the main-thread fallback in analyzer-ui.js.
 //
 // Messages in:
-//   {cmd:"step", start, maxLen, valueCap, bound, runId}
-//   {cmd:"start", mode:"walk"|"compare", start, target, maxLen, valueCap, bound,
+//   {cmd:"step", start, maxLen, maxValue, bound, runId}
+//   {cmd:"start", mode:"walk"|"compare", start, target, maxLen, maxValue, bound,
 //    speed: "max" | stepsPerSecond, runId}
 //   {cmd:"stop", runId}
 // Messages out (carry back runId when given, so the UI can ignore stale jobs):
@@ -41,17 +41,17 @@
     }
 
     function toOpts(msg) {
-      var valueCap = msg.valueCap;
-      if (valueCap === "" || valueCap === undefined || valueCap === null) valueCap = Infinity;
-      else valueCap = Number(valueCap);
-      if (!(valueCap > 0)) valueCap = Infinity;
+      var maxValue = msg.maxValue;
+      if (maxValue === "" || maxValue === undefined || maxValue === null) maxValue = Infinity;
+      else maxValue = Math.floor(Number(maxValue));
+      if (!(maxValue >= 1)) maxValue = Infinity;
       var maxLen = Math.floor(Number(msg.maxLen));
       if (!(maxLen >= 1)) maxLen = 1;
       return {
         start: engine.parseSequence(msg.start),
         bound: msg.bound ? engine.parseSequence(msg.bound) : null,
         maxLen: maxLen,
-        valueCap: valueCap
+        maxValue: maxValue
       };
     }
 
@@ -145,7 +145,11 @@
       }
 
       if (reached) { finish(s, true, false, "target"); return; }
-      if (finished) { finish(s, false, true, "end"); return; }
+      if (finished) {
+        var why = s.walker.finishedBy ? s.walker.finishedBy() : "end";
+        finish(s, false, true, why || "end");
+        return;
+      }
 
       var tNow = now();
       if (tNow - s.lastProgress >= PROGRESS_MS) {
@@ -183,7 +187,8 @@
           var opts = toOpts(msg);
           var walker = engine.makeWalker(opts);
           var next = walker.advance();
-          send({ type: "stepped", current: next, finished: next === null });
+          var stepReason = next === null && walker.finishedBy ? walker.finishedBy() : "";
+          send({ type: "stepped", current: next, finished: next === null, reason: stepReason });
         } else if (msg.cmd === "start") {
           stopRun(true);
           var o = toOpts(msg);

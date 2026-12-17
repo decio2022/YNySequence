@@ -114,7 +114,7 @@
       start: (startArr || walkState.current).join(","),
       bound: readBound(),
       maxLen: readMaxLen(),
-      valueCap: $("an-valcap").value.trim()
+      maxValue: $("an-valcap").value.trim()
     };
   }
 
@@ -213,18 +213,6 @@
         return null;
       }
     }
-    var capRaw = $("an-valcap").value.trim();
-    if (capRaw !== "") {
-      var cap = Number(capRaw);
-      if (isFinite(cap) && cap > 0) {
-        var maxTarget = 0;
-        for (var i = 0; i < res.target.length; i++) maxTarget = Math.max(maxTarget, res.target[i]);
-        if (maxTarget > cap) {
-          setStatus($("cmp-status"), "Target has a term above the max value (" + cap + "), so it can never be reached.", "error");
-          return null;
-        }
-      }
-    }
     return res;
   }
 
@@ -244,7 +232,7 @@
       target: check.target.join(","),
       bound: readBound(),
       maxLen: readMaxLen(),
-      valueCap: $("an-valcap").value.trim(),
+      maxValue: $("an-valcap").value.trim(),
       speed: $("cmp-speed").value.trim() || "max",
       runId: cmpJob
     });
@@ -266,7 +254,10 @@
     if (msg.type === "stepped") {
       if (!isWalk) return;
       if (msg.finished || !msg.current) {
-        setStatus($("an-status"), "End of walk: no further sequences.", "done");
+        setStatus($("an-status"),
+          msg.reason === "maxvalue"
+            ? "End of walk: maximum value reached."
+            : "End of walk: no further sequences.", "done");
         return;
       }
       walkState.current = msg.current;
@@ -307,7 +298,11 @@
         renderWalk();
         $("an-rate").textContent = fmtRate(msg.rate);
         if (msg.finished) {
-          setStatus($("an-status"), "End of walk: no further sequences.", "done");
+          if (msg.reason === "maxvalue") {
+            setStatus($("an-status"), "End of walk: maximum value reached.", "done");
+          } else {
+            setStatus($("an-status"), "End of walk: no further sequences.", "done");
+          }
         } else {
           setStatus($("an-status"), "Done.");
         }
@@ -325,7 +320,8 @@
         } else {
           setStatus($("cmp-status"),
             "Walk ended after " + fmtInt(msg.steps) +
-            " steps without reaching the target.", "error");
+            " steps" + (msg.reason === "maxvalue" ? " (maximum value reached)" : "") +
+            " without reaching the target.", "error");
         }
       }
       return;
@@ -390,8 +386,8 @@
     $("an-valcap").addEventListener("change", function () {
       if (walkState.playing) return;
       var raw = $("an-valcap").value.trim();
-      if (raw !== "" && !(Number(raw) > 0)) {
-        setStatus($("an-status"), "Max value must be a positive number; ignoring it.", "error");
+      if (raw !== "" && !(Number(raw) >= 1 && Number(raw) === Math.floor(Number(raw)))) {
+        setStatus($("an-status"), "Max value must be a positive integer; ignoring it.", "error");
       } else {
         setStatus($("an-status"), "");
       }
