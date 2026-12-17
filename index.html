@@ -5,6 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>YNySequence</title>
   <script src="./script.js"></script>
+  <script src="./analyzer.js"></script>
+  <script src="./analyzer-runner.js"></script>
+  <script src="./analyzer-ui.js"></script>
+  <style>
+    .analyzer { margin: 8px 0 14px; font-family: monospace; font-size: 13px; }
+    .analyzer h2 { font-size: 15px; margin: 12px 0 4px; }
+    .analyzer .row { margin: 4px 0; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+    .analyzer label { white-space: nowrap; }
+    .analyzer input[type=text], .analyzer input[type=number] { font-family: monospace; font-size: 13px; padding: 2px 4px; }
+    .analyzer button { font-family: monospace; font-size: 13px; padding: 2px 8px; cursor: pointer; }
+    .analyzer .seq { display: inline-block; min-width: 8ch; padding: 1px 4px; background: #f3f3f3; border: 1px solid #999; }
+    .analyzer .status { color: #444; }
+    .analyzer .error { color: #b00020; }
+    .analyzer .done { color: #0a6b1e; }
+    .analyzer .stat { white-space: nowrap; }
+  </style>
 </head>
 <body>
   <h1>YNySequence</h1>
@@ -14,7 +30,43 @@
     <input type="button" value="Expand" onclick="expandall()">
   </form>
   <textarea id="output" style="width:calc(100% - 8px);height:calc(100% - 28px);text-align:left;white-space:pre;margin:0;border:1px solid black;resize:both;font-family:monospace;font-size:13.5px;padding:4px;" readonly></textarea>
+  <div class="analyzer" id="analyzer-root">
+    <h2>Analyzer — walk standard Y-sequences</h2>
+    <div class="row">
+      <label>Start <input id="an-start" type="text" value="1" size="12" title="Sequence to start the walk from"></label>
+      <label>Max sequence <input id="an-bound" type="text" value="" placeholder="none" size="12" title="Walk stays at or below this sequence (optional)"></label>
+      <label>Length <input id="an-length" type="number" value="4" min="1" step="1" style="width:5em" title="Maximum number of terms"></label>
+      <label>Max value <input id="an-valcap" type="text" value="" placeholder="none" style="width:5em" title="Maximum term value (optional)"></label>
+      <button id="an-step" type="button" title="Advance one step">+1</button>
+      <button id="an-play" type="button">Play</button>
+      <button id="an-reset" type="button">Reset</button>
+      <label>Speed <input id="an-speed" type="text" value="max" size="7" title="Steps per second for Play, or 'max'"></label>
+    </div>
+    <div class="row">
+      <span class="stat">Current: <span class="seq" id="an-current">1</span></span>
+      <span class="stat">Terms: <span id="an-len-cur">1</span></span>
+      <span class="stat">Steps: <span id="an-steps">0</span></span>
+      <span class="stat">Rate: <span id="an-rate">–</span></span>
+      <span class="status" id="an-status"></span>
+    </div>
+    <h2>Compare — count steps from Start to Target</h2>
+    <div class="row">
+      <label>Start <input id="cmp-start" type="text" value="1" size="12"></label>
+      <label>Target <input id="cmp-target" type="text" value="1,3" size="12"></label>
+      <label>Speed <input id="cmp-speed" type="text" value="max" size="7" title="Steps per second, or 'max' for unlimited"></label>
+      <button id="cmp-run" type="button">Run</button>
+      <button id="cmp-stop" type="button">Stop</button>
+    </div>
+    <div class="row">
+      <span class="stat">Current: <span class="seq" id="cmp-current">1</span></span>
+      <span class="stat">Steps: <span id="cmp-steps">0</span></span>
+      <span class="stat">Time: <span id="cmp-time">0 ms</span></span>
+      <span class="stat">Rate: <span id="cmp-rate">–</span></span>
+      <span class="status" id="cmp-status"></span>
+    </div>
+    <div class="row status" style="font-size:12px">Uses the Length and Max value settings above.</div>
+  </div>
   <div>"Inspired by Y sequence by Yukito"</div>
-  <div>Version 1 (+0.1.1)-a</div>
+  <div>Version 1 (+0.1.1)-a + analyzer</div>
 </body>
 </html>
